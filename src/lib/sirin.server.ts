@@ -3,16 +3,25 @@ import bcrypt from "bcryptjs";
 
 export const SUPABASE_URL = "https://grdfxvncybulazxfqszj.supabase.co";
 
+// Reused across requests instead of creating a brand-new Supabase client (and its
+// own connection/socket pool) on every server-function call. The Node process
+// that runs these server functions is long-lived, so a module-level singleton is
+// safe and avoids repeated client setup overhead under concurrent load.
+let cachedAdminClient: SupabaseClient | null = null;
+
 export function getAdminClient(): SupabaseClient {
+  if (cachedAdminClient) return cachedAdminClient;
+
   const key = process.env["SIRIN_SUPABASE_SERVICE_ROLE_KEY"];
   if (!key) {
     throw new Error(
       "لم يتم ضبط مفتاح الخدمة (SIRIN_SUPABASE_SERVICE_ROLE_KEY). أضفه من إعدادات المشروع.",
     );
   }
-  return createClient(SUPABASE_URL, key, {
+  cachedAdminClient = createClient(SUPABASE_URL, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  return cachedAdminClient;
 }
 
 async function sha256Hex(value: string): Promise<string> {

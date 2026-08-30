@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { punch } from "@/lib/attendance.functions";
 import { getDeviceId, getFingerprint } from "@/lib/device-id";
 import { SirinLogo } from "@/components/SirinLogo";
@@ -49,12 +49,24 @@ function WorkerPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<"in" | "out" | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  // `busy` alone isn't enough to block a fast double-tap: React state updates
+  // are async, so a second tap can fire before the re-render that disables the
+  // buttons commits. This ref flips synchronously on the very first call and
+  // guards every re-entrant call after it, including the in-flight one this
+  // request replaces if the user somehow retries.
+  const inFlightRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   async function handle(action: "in" | "out") {
+    if (inFlightRef.current) return;
     if (!username.trim() || !password.trim()) {
       setFeedback({ type: "error", message: "أدخل اسم المستخدم وكلمة المرور" });
       return;
     }
+    inFlightRef.current = true;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(action);
     setFeedback({ type: "info", message: "جارٍ تحديد موقعك…" });
     try {
@@ -70,6 +82,7 @@ function WorkerPage() {
           deviceId: getDeviceId(),
           fingerprint: getFingerprint(),
         },
+        signal: controller.signal,
       });
       const time = new Intl.DateTimeFormat("ar-EG", {
         timeZone: "Europe/Rome",
@@ -85,12 +98,16 @@ function WorkerPage() {
       });
       setPassword("");
     } catch (error) {
+      if (controller.signal.aborted) return;
       setFeedback({
         type: "error",
         message: error instanceof Error ? error.message : "حدث خطأ غير متوقع",
       });
     } finally {
-      setBusy(null);
+      if (abortRef.current === controller) {
+        inFlightRef.current = false;
+        setBusy(null);
+      }
     }
   }
 
